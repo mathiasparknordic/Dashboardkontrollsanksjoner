@@ -28,8 +28,9 @@ mellom flere (f.eks. deg og partneren din).
   gjenstår. Snarvei: skriv «Avfallsstasjonen: kurv, hageavfall» i feltet for
   egen oppgave. Underpunkter lagres med en gang og synkes som del av oppgaven.
 - **Egne hurtigvalg** (⚙️ Innstillinger) som deles med alle på lista.
-- **Daglige rutiner** (⚙️ Innstillinger): oppgaver som legges inn automatisk
-  hver dag (forhåndsfylt med pusse tenner William, gå tur med Charlie, oppvask,
+- **Faste oppgaver** (⚙️ Innstillinger): oppgaver som legges inn automatisk
+  med faste mellomrom – hver dag, eller hver N. dag/uke/måned fra en valgfri
+  startdato (neste forekomst legges inn på forhånd) – (forhåndsfylt med pusse tenner William, gå tur med Charlie, oppvask,
   vaske lekematte, gi inhalasjon). Legg til egne selv. Sync-trygt – ingen
   duplikater mellom telefonene, og en du sletter kommer ikke tilbake samme dag.
 - **Redigerbare kategorier** (⚙️ Innstillinger) – gi dem egne navn og farger,

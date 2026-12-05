@@ -355,6 +355,11 @@ input{font-family:inherit;}
 }
 .preset-row .pr-del:active{transform:scale(.9);background:var(--danger-soft);color:var(--danger);}
 .preset-row .pr-title.tap{cursor:pointer;}
+.rep-row{display:flex;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap;}
+.rep-row .rep-n{width:64px;flex:none;height:44px;text-align:center;}
+.rep-row .rep-u{flex:1;min-width:110px;height:44px;}
+.rep-row .rep-d{flex:1;min-width:150px;height:44px;}
+.preset-row.editing .pr-edit-subs{flex:none;}
 .preset-row .pr-subs{font-size:12.5px;font-weight:600;opacity:.6;margin-top:2px;}
 .preset-row.editing{flex-direction:column;align-items:stretch;border-color:var(--custom-ink);background:var(--card);}
 .preset-row.editing .field-input{flex:1;min-width:0;height:44px;}
@@ -1039,21 +1044,30 @@ input{font-family:inherit;}
       </div>
     </div>
 
-    <!-- Daglige rutiner -->
+    <!-- Faste oppgaver -->
     <div class="settings-card">
-      <div class="settings-title">🔁 Daglige rutiner</div>
-      <div class="settings-sub">Oppgaver her legges automatisk inn hver dag – for begge som deler listen. Fullfør dem som vanlig; en du sletter kommer ikke tilbake før neste dag.</div>
+      <div class="settings-title">🔁 Faste oppgaver</div>
+      <div class="settings-sub">Oppgaver her legges automatisk inn med faste mellomrom – hver dag, hver uke, hver måned eller det du velger – for begge som deler listen. Fullfør dem som vanlig; en du sletter kommer ikke tilbake før neste gang.</div>
       <div class="preset-list" id="routineList"></div>
       <div class="preset-add">
         <div class="composer-row">
-          <input type="text" id="routineTitle" class="field-input" placeholder="Ny daglig rutine …" maxlength="40" autocomplete="off" />
+          <input type="text" id="routineTitle" class="field-input" placeholder="Ny fast oppgave …" maxlength="40" autocomplete="off" />
           <input type="text" id="routineEmoji" class="emoji-input" placeholder="🔁" maxlength="2" autocomplete="off" />
         </div>
         <input type="text" id="routineSubs" class="field-input" style="margin-top:10px;width:100%;" placeholder="Underpunkter (valgfritt), skill med komma" maxlength="300" autocomplete="off" />
+        <div class="rep-row" id="routineRep">
+          <span class="cp-label">Gjentas hver</span>
+          <input type="number" id="routineEvery" class="field-input rep-n" min="1" max="99" value="1" inputmode="numeric" aria-label="Antall" />
+          <select id="routineUnit" class="field-input rep-u" aria-label="Enhet"><option value="day">dag</option><option value="week">uke</option><option value="month">måned</option></select>
+        </div>
+        <div class="rep-row">
+          <span class="cp-label">Første gang</span>
+          <input type="date" id="routineStart" class="field-input rep-d" aria-label="Første gang" />
+        </div>
         <div class="cat-picker" id="routineCatPicker">
           <span class="cp-label">Kategori</span>
         </div>
-        <button class="wide-btn" id="addRoutineBtn">Legg til daglig rutine</button>
+        <button class="wide-btn" id="addRoutineBtn">Legg til fast oppgave</button>
       </div>
     </div>
 
@@ -1484,10 +1498,19 @@ function updatePreset(id, patch){
 function updateRoutine(id, patch){
   const i = routines.findIndex(x=>x.id===id); if(i<0) return null;
   const patch_hasSubs = patch && patch.subs !== undefined;
+  const old0 = routines[i];
   const r = normalizeRoutine(id, Object.assign({}, routines[i], patch, {updatedAt:Date.now()}));
-  routines[i] = r; saveRoutines(); syncPush('routines', id, r);
-  // Oppdater dagens/kommende, ikke-fullførte auto-oppgaver for rutinen
   const prefix = 'dr_'+id+'_', today = todayISO();
+  const schedChanged = r.every!==old0.every || r.unit!==old0.unit || routineStart(r)!==routineStart(old0);
+  if(schedChanged){
+    // Ny takt: fjern kommende, ikke-fullførte forekomster som ikke passer lenger, og regn ut på nytt
+    const gone = tasks.filter(t=> t.id.indexOf(prefix)===0 && !t.done && t.date>=today && !routineOccursOn(r, t.date));
+    if(gone.length){ const ids = new Set(gone.map(t=>t.id)); tasks = tasks.filter(t=>!ids.has(t.id)); save(); gone.forEach(t=> syncDelete('tasks', t.id)); }
+    r.lastGen = iso(addDays(parseISO(today), -1));
+  }
+  routines[i] = r; saveRoutines(); syncPush('routines', id, r);
+  if(schedChanged) ensureDailyTasks();
+  // Oppdater dagens/kommende, ikke-fullførte auto-oppgaver for rutinen
   tasks.filter(t=> t.id.indexOf(prefix)===0 && !t.done && t.date>=today)
        .forEach(t=>{
          const patch = {title:r.title, emoji:r.emoji, category:r.category};
@@ -1720,6 +1743,8 @@ const DEFAULT_ROUTINES = [
 function normalizeRoutine(id, d){
   d = d || {};
   return {id, title:d.title||'', emoji:d.emoji||'📝', category:d.category||'custom', subs:normSubTexts(d.subs),
+          every:Math.min(99, Math.max(1, parseInt(d.every,10)||1)), unit:(d.unit==='week'||d.unit==='month')?d.unit:'day',
+          start:/^\d{4}-\d{2}-\d{2}$/.test(d.start||'') ? d.start : null,
           lastGen:d.lastGen||null, createdAt:d.createdAt||Date.now(), updatedAt:d.updatedAt||d.createdAt||Date.now()};
 }
 function loadRoutines(){
@@ -1728,11 +1753,35 @@ function loadRoutines(){
 }
 function saveRoutines(){ try{ localStorage.setItem(ROUTINE_KEY, JSON.stringify(routines)); }catch(e){} }
 
-function addRoutine(title, emoji, category, subs){
+/* Gjentakelse: hver N. dag/uke/måned, regnet fra startdatoen. */
+function routineIsDaily(r){ return (r.unit||'day')==='day' && (r.every||1)===1; }
+function routineStart(r){ return r.start || iso(new Date(r.createdAt||Date.now())); }
+function routineOccursOn(r, dISO){
+  if(routineIsDaily(r)) return !r.start || dISO >= r.start;
+  const s = parseISO(routineStart(r)), d = parseISO(dISO), n = r.every||1;
+  if(d < s) return false;
+  if(r.unit!=='month'){ const days = Math.round((d - s)/864e5); return days % (r.unit==='week' ? 7*n : n) === 0; }
+  const months = (d.getFullYear()-s.getFullYear())*12 + d.getMonth()-s.getMonth();
+  if(months % n) return false;
+  const last = new Date(d.getFullYear(), d.getMonth()+1, 0).getDate();   // 31. → siste dag i korte måneder
+  return d.getDate() === Math.min(s.getDate(), last);
+}
+function routineNextOn(r, fromISO){
+  let d = fromISO;
+  for(let i=0; i<3100; i++){ if(routineOccursOn(r, d)) return d; d = iso(addDays(parseISO(d), 1)); }
+  return null;
+}
+function routineFreqLabel(r){
+  const n = r.every||1, u = r.unit||'day';
+  const one = {day:'Hver dag', week:'Hver uke', month:'Hver måned'}[u], many = {day:'dag', week:'uke', month:'måned'}[u];
+  return n===1 ? one : `Hver ${n}. ${many}`;
+}
+function addRoutine(title, emoji, category, subs, sched){
   title = (title||'').trim();
   if(!title) return null;
   const emojiMap = {dog:'🐾',baby:'🍼',cleaning:'🧽',laundry:'🧺',custom:'🔁'};
-  const r = normalizeRoutine(uid(), {title, emoji:emoji||emojiMap[category]||'🔁', category:category||'custom', subs});
+  const r = normalizeRoutine(uid(), {title, emoji:emoji||emojiMap[category]||'🔁', category:category||'custom', subs,
+    every:sched&&sched.every, unit:sched&&sched.unit, start:(sched&&sched.start)||todayISO()});
   routines.push(r);
   saveRoutines();
   syncPush('routines', r.id, r);
@@ -1762,7 +1811,11 @@ function ensureDailyTasks(){
   const today = todayISO();
   const endISO = iso(addDays(parseISO(today), ROUTINE_HORIZON - 1));
   let changed = false;
+  const baseEnd = endISO;
   routines.forEach(r=>{
+    // Sjeldnere enn daglig: legg alltid inn neste forekomst, så den vises i planen på forhånd
+    let endISO = baseEnd;
+    if(!routineIsDaily(r)){ const nx = routineNextOn(r, today); if(nx && nx > endISO) endISO = nx; }
     // Start dagen etter sist genererte, men aldri før i dag (ingen etterfylling av fortiden)
     let d = today;
     if(r.lastGen){
@@ -1771,7 +1824,7 @@ function ensureDailyTasks(){
     }
     while(d <= endISO){
       const tid = 'dr_'+r.id+'_'+d;          // deterministisk id → samme på begge telefoner
-      if(!tasks.find(t=>t.id===tid)){
+      if(routineOccursOn(r, d) && !tasks.find(t=>t.id===tid)){
         const now = Date.now();
         const t = {id:tid, title:r.title, emoji:r.emoji||'📝', category:r.category||'custom',
                    date:d, done:false, doneAt:null,
@@ -3237,7 +3290,7 @@ function renderRoutinesList(){
   if(!routines.length){
     const e=document.createElement('div');
     e.className='preset-empty';
-    e.textContent='Ingen daglige rutiner. Legg til under ↓';
+    e.textContent='Ingen faste oppgaver. Legg til under ↓';
     list.appendChild(e);
     return;
   }
@@ -3277,6 +3330,19 @@ function settingsRow(kind, item){
     si.maxLength=300; si.value=rowEdit.subs||''; si.autocomplete='off'; si.placeholder='Underpunkter, skill med komma';
     si.setAttribute('aria-label','Underpunkter'); si.setAttribute('enterkeyhint','done');
     si.addEventListener('input',()=>{ rowEdit.subs = si.value; });
+    const rep1 = document.createElement('div'); rep1.className='rep-row';
+    const rep2 = document.createElement('div'); rep2.className='rep-row';
+    if(kind==='routine'){
+      rep1.innerHTML = '<span class="cp-label">Gjentas hver</span>'; rep2.innerHTML = '<span class="cp-label">Første gang</span>';
+      const ne = document.createElement('input'); ne.type='number'; ne.min=1; ne.max=99; ne.className='field-input rep-n pr-edit-every'; ne.value=rowEdit.every; ne.setAttribute('inputmode','numeric');
+      ne.addEventListener('input',()=>{ rowEdit.every = ne.value; });
+      const us = document.createElement('select'); us.className='field-input rep-u pr-edit-unit';
+      [['day','dag'],['week','uke'],['month','måned']].forEach(([v,l])=>{ const o=document.createElement('option'); o.value=v; o.textContent=l; us.appendChild(o); });
+      us.value = rowEdit.unit; us.addEventListener('change',()=>{ rowEdit.unit = us.value; });
+      const ds = document.createElement('input'); ds.type='date'; ds.className='field-input rep-d pr-edit-start'; ds.value=rowEdit.start;
+      ds.addEventListener('input',()=>{ rowEdit.start = ds.value; }); ds.addEventListener('change',()=>{ rowEdit.start = ds.value; });
+      rep1.appendChild(ne); rep1.appendChild(us); rep2.appendChild(ds);
+    }
     const act = document.createElement('div'); act.className='pr-actions';
     const cancel = document.createElement('button'); cancel.type='button'; cancel.textContent='Avbryt';
     cancel.addEventListener('click',()=>{ rowEdit=null; renderSettings(); });
@@ -3286,24 +3352,37 @@ function settingsRow(kind, item){
       if(!title){ showToast('Skriv et navn'); return; }
       const patch = {title, emoji: rowEdit.emoji || item.emoji || fallbackEmoji, category: rowEdit.category};
       if(!isApo) patch.subs = splitSubs(rowEdit.subs);
+      if(kind==='routine'){
+        // les rett fra feltene (iOS sender ikke alltid «change»)
+        const q = (c)=> row.querySelector(c);
+        patch.every = q('.pr-edit-every').value; patch.unit = q('.pr-edit-unit').value;
+        patch.start = q('.pr-edit-start').value || routineStart(item);
+      }
       if(isPreset) updatePreset(item.id, patch); else updateRoutine(item.id, patch);
       rowEdit = null; renderSettings(); renderChips(); renderShopChips();
-      showToast(isPreset ? 'Hurtigvalg oppdatert' : 'Rutine oppdatert');
+      showToast(isPreset ? 'Hurtigvalg oppdatert' : 'Fast oppgave oppdatert');
     };
     saveBtn.addEventListener('click', doSave);
     ti.addEventListener('keydown',(e)=>{ if(e.key==='Enter'){ e.preventDefault(); doSave(); } });
     si.addEventListener('keydown',(e)=>{ if(e.key==='Enter'){ e.preventDefault(); doSave(); } });
     act.appendChild(cancel); act.appendChild(saveBtn);
-    row.appendChild(top); if(!isApo){ row.appendChild(si); row.appendChild(cp); } row.appendChild(act);
+    row.appendChild(top); if(!isApo){ row.appendChild(si); if(kind==='routine'){ row.appendChild(rep1); row.appendChild(rep2); } row.appendChild(cp); } row.appendChild(act);
     return row;
   }
   const cat = catById(item.category);
   row.className = 'preset-row';
-  const startEdit = ()=>{ rowEdit = {kind, id:item.id, title:item.title, emoji:item.emoji||'', category:item.category, subs:(item.subs||[]).join(', ')}; renderSettings(); };
+  const startEdit = ()=>{ rowEdit = {kind, id:item.id, title:item.title, emoji:item.emoji||'', category:item.category, subs:(item.subs||[]).join(', '),
+    every:item.every||1, unit:item.unit||'day', start: kind==='routine' ? routineStart(item) : ''}; renderSettings(); };
   const em = document.createElement('div');
   em.className='pr-emoji'; em.style.background = isApo ? 'var(--card)' : cat.fill; em.textContent=item.emoji||fallbackEmoji;
   const ti = document.createElement('div');
   ti.className='pr-title tap'; ti.textContent=item.title; ti.title='Trykk for å endre';
+  if(kind==='routine' && !routineIsDaily(item)){
+    const nx = routineNextOn(item, todayISO());
+    const fm = document.createElement('div'); fm.className='pr-subs pr-freq';
+    fm.textContent = '🔁 '+routineFreqLabel(item) + (nx ? ' · neste '+parseISO(nx).toLocaleDateString('nb-NO',{day:'numeric',month:'short'}) : '');
+    ti.appendChild(fm);
+  }
   if(!isApo && item.subs && item.subs.length){ const sm = document.createElement('div'); sm.className='pr-subs'; sm.textContent = item.subs.join(' · '); ti.appendChild(sm); }
   ti.addEventListener('click', startEdit);
   const ed = document.createElement('button');
@@ -4467,12 +4546,14 @@ document.getElementById('addRoutineBtn').addEventListener('click',()=>{
   const t = document.getElementById('routineTitle').value.trim();
   const e = document.getElementById('routineEmoji').value.trim();
   if(!t){ showToast('Skriv et navn'); return; }
-  addRoutine(t, e || undefined, routineCat, splitSubs(document.getElementById('routineSubs').value));
+  addRoutine(t, e || undefined, routineCat, splitSubs(document.getElementById('routineSubs').value),
+    {every:document.getElementById('routineEvery').value, unit:document.getElementById('routineUnit').value, start:document.getElementById('routineStart').value});
+  document.getElementById('routineEvery').value='1'; document.getElementById('routineUnit').value='day'; document.getElementById('routineStart').value='';
   document.getElementById('routineSubs').value='';
   document.getElementById('routineTitle').value='';
   document.getElementById('routineEmoji').value='';
   renderSettings(); renderAll();
-  showToast('Daglig rutine lagt til');
+  showToast('Fast oppgave lagt til');
 });
 document.getElementById('routineTitle').addEventListener('keydown',(e)=>{
   if(e.key==='Enter'){ e.preventDefault(); document.getElementById('addRoutineBtn').click(); }
