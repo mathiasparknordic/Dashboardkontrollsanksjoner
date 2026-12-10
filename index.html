@@ -1616,6 +1616,16 @@ function toggleShopItem(id){
   saveShop();
   syncPush('shop', it.id, it);
 }
+function updateShopItem(id, title){
+  const it = shop.find(x=>x.id===id); title = (title||'').trim();
+  if(!it || !title || title===it.title) return it;
+  const auto = it.emoji === ((it.list==='apotek') ? guessApoEmoji(it.title) : guessEmoji(it.title));
+  it.title = title;
+  if(auto) it.emoji = (it.list==='apotek') ? guessApoEmoji(title) : guessEmoji(title);   // følg med hvis emojien var automatisk valgt
+  it.updatedAt = Date.now();
+  saveShop(); syncPush('shop', it.id, it);
+  return it;
+}
 function deleteShopItem(id){
   shop = shop.filter(x=>x.id!==id);
   saveShop();
@@ -3475,6 +3485,7 @@ function renderShopChips(){
   });
 }
 
+let shopEditId = null;   // vare som redigeres i lista
 function shopNode(item){
   const key = (item.list||'shop'), cfg = SHOP_LISTS[key] || SHOP_LISTS.shop;
   const el = document.createElement('div');
@@ -3507,8 +3518,37 @@ function shopNode(item){
   body.className='task-body';
   const title = document.createElement('div');
   title.className='task-title';
-  title.textContent = item.title;
-  body.appendChild(title);
+  const startEdit = ()=>{ shopEditId = item.id; renderShop(); };
+  const ed = document.createElement('button');
+  ed.type='button'; ed.className='task-del shop-edit'; ed.textContent='✎';
+  ed.setAttribute('aria-label','Endre vare');
+  if(shopEditId===item.id){
+    const inp = document.createElement('input');
+    inp.type='text'; inp.className='field-input sub-edit-input shop-edit-input'; inp.maxLength=60; inp.value=item.title;
+    inp.autocomplete='off'; inp.setAttribute('enterkeyhint','done'); inp.setAttribute('aria-label','Endre vare');
+    let finished = false;
+    const finish = (saveIt)=>{
+      if(finished) return; finished = true;
+      if(saveIt) updateShopItem(item.id, inp.value);
+      shopEditId = null; renderShop();
+    };
+    inp.addEventListener('keydown',(e)=>{
+      if(e.key==='Enter'){ e.preventDefault(); finish(true); }
+      else if(e.key==='Escape'){ e.preventDefault(); e.stopPropagation(); finish(false); }
+    });
+    inp.addEventListener('blur',()=> finish(true));
+    body.appendChild(inp);
+    ed.textContent='✓'; ed.setAttribute('aria-label','Lagre');
+    ed.addEventListener('mousedown',(e)=> e.preventDefault());   // ikke mist fokus før klikket
+    ed.addEventListener('click',()=> finish(true));
+    setTimeout(()=>{ try{ inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }catch(e){} }, 0);
+  }else{
+    title.textContent = item.title;
+    title.style.cursor = 'pointer'; title.title = 'Trykk for å endre';
+    title.addEventListener('click', startEdit);
+    body.appendChild(title);
+    ed.addEventListener('click', startEdit);
+  }
 
   const del = document.createElement('button');
   del.type='button'; del.className='task-del'; del.innerHTML='🗑';
@@ -3518,7 +3558,7 @@ function shopNode(item){
     setTimeout(()=>{ deleteShopItem(item.id); renderShop(); }, 200);
   });
 
-  el.append(check, emoji, body, del);
+  el.append(check, emoji, body, ed, del);
   return el;
 }
 
