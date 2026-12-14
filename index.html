@@ -1465,6 +1465,12 @@ function addTask(title, emoji, category, date, subs){
   title = (title||'').trim();
   if(!title) return null;
   const now = Date.now();
+  // Ingen underpunkter oppgitt: gjenbruk dem fra sist samme oppgave ble lagt inn («Vaske huset» er lik hver gang)
+  if(!subs || !subs.length){
+    const key = title.toLowerCase(); let last = null;
+    tasks.forEach(x=>{ if((x.title||'').trim().toLowerCase()===key && (!last || (x.createdAt||0) >= (last.createdAt||0))) last = x; });
+    if(last && last.subs && last.subs.length) subs = last.subs.map(x=>x.text);
+  }
   const t = {id:uid(), title, emoji:emoji||'📝', category:category||'custom',
              date:date||selectedDate, done:false, doneAt:null,
              subs:(subs||[]).map(x=>({id:uid(), text:x, done:false})),
