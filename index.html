@@ -3726,9 +3726,14 @@ function renderSubs(){
       const next = cur.map(x=> x.id===sub.id ? {...x, done:!x.done} : x);
       try{ navigator.vibrate && navigator.vibrate(10); }catch(e){}
       setSubs(editId, next);
-      if(!sub.done && next.length && next.every(x=>x.done)){
-        const p = tasks.find(x=>x.id===editId);
-        if(p && !p.done) showToast('Alle underpunkter gjort – huk av hovedpunktet? ✅');
+      // Alle underpunkter gjort → hovedpunktet hukes av automatisk (og åpnes igjen hvis ett angres)
+      const p = tasks.find(x=>x.id===editId);
+      const allDone = next.length && next.every(x=>x.done);
+      if(p && ((!sub.done && allDone && !p.done) || (sub.done && p.done))){
+        toggleDone(p.id);
+        document.getElementById('editDoneChip').hidden = !p.done;
+        renderAll();
+        if(p.done){ try{ navigator.vibrate && navigator.vibrate(15); }catch(e){} showToast('Alt gjort – oppgaven er huket av ✅'); }
       }
     });
     row.appendChild(ck);
