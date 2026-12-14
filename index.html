@@ -684,7 +684,8 @@ input{font-family:inherit;}
 .date-quick button.q-primary{background:var(--custom);color:var(--custom-ink);}
 .date-quick button.sel{border-color:var(--text);}
 .sheet-actions{display:flex;gap:10px;margin-top:20px;}
-input[type=date].field-input{-webkit-appearance:none;appearance:none;display:block;min-width:0;max-width:100%;box-sizing:border-box;}
+input[type=date].field-input{-webkit-appearance:none;appearance:none;display:block;min-width:0;max-width:100%;box-sizing:border-box;line-height:45px;text-align:center;}
+input[type=date].field-input::-webkit-date-and-time-value{margin:0;line-height:45px;min-height:45px;text-align:center;}
 .multi-hint{font-weight:600;text-transform:none;letter-spacing:0;opacity:.75;}
 .multi-days{display:flex;gap:8px;overflow-x:auto;padding:6px 2px 8px;margin:0 -2px;-webkit-overflow-scrolling:touch;scrollbar-width:none;}
 .multi-days::-webkit-scrollbar{display:none;}
@@ -3694,6 +3695,30 @@ function openEditSheet(id){
   try{ navigator.vibrate && navigator.vibrate(8); }catch(e){}
 }
 /* Underpunkter lagres med en gang (som en sjekkliste) – uavhengig av Lagre/Avbryt */
+/* Engangs-opprydding: oppgaver som ble spredt på flere dager FØR dagene ble koblet sammen
+   (samme navn og samme underpunkter, ikke fullført, nær i tid) kobles nå, og det som er huket
+   av på én av dem gjelder for alle. Gruppe-id-en er deterministisk, så begge telefoner lander likt. */
+function linkOldMultiDay(){
+  if(fixMeta.linked1) return;
+  const today = todayISO(), lo = iso(addDays(new Date(), -3)), hi = iso(addDays(new Date(), 21));
+  const buckets = {};
+  tasks.forEach(t=>{
+    if(t.group || t.done || !(t.subs||[]).length || t.id.indexOf('dr_')===0 || t.date < lo || t.date > hi) return;
+    const k = (t.title||'').trim().toLowerCase()+'|'+t.subs.map(x=>x.text.toLowerCase()).sort().join('|');
+    (buckets[k] = buckets[k] || []).push(t);
+  });
+  Object.values(buckets).forEach(list=>{
+    if(list.length < 2 || new Set(list.map(t=>t.date)).size < 2) return;
+    const group = 'g_'+list.map(t=>t.id).sort()[0];
+    const doneTexts = new Set(); list.forEach(t=> t.subs.forEach(x=>{ if(x.done) doneTexts.add(x.text.toLowerCase()); }));
+    list.forEach(t=>{
+      const subs = t.subs.map(x=>({id:x.id, text:x.text, done:doneTexts.has(x.text.toLowerCase())}));
+      const all = subs.every(x=>x.done);
+      updateTask(t.id, Object.assign({group, subs}, all ? {done:true, doneAt:Date.now()} : {}));
+    });
+  });
+  fixMeta.linked1 = true; saveFixMeta();
+}
 function groupSiblings(t){ return t && t.group ? tasks.filter(o=> o.group===t.group && o.id!==t.id) : []; }
 function setSubs(id, subs){
   const t = tasks.find(x=>x.id===id); if(!t) return;
@@ -4980,7 +5005,8 @@ function onStream(raw, isPatch){
     applyingRemote = false;
     save(); savePresets(); saveCategories(); saveShop(); saveMeds(); saveMedLog(); saveRoutines(); saveFix();
     maybeSeedFix(p.data || {});
-    try{ maybeSeedFryser(p.data || {}); }catch(e){}     // legg inn startlista én gang for hele husholdningen
+    try{ maybeSeedFryser(p.data || {}); }catch(e){}
+    try{ linkOldMultiDay(); }catch(e){}     // legg inn startlista én gang for hele husholdningen
     ensureDailyTasks();             // generer dagens rutine-oppgaver for synkede rutiner
     pushAllLocal();                 // last opp lokale-only elementer (fire & forget)
     setSyncState('on');
@@ -5101,7 +5127,7 @@ seedRoutinesOnce();      // forhåndsfyll de faste daglige rutinene (kun første
 ensureDailyTasks();      // legg inn dagens forekomster
 fix = loadFix();
 const _inv = (location.hash||'').indexOf('sync=')>=0;
-if(!(syncConf.enabled && syncConf.url && syncConf.code) && !_inv){ maybeSeedFix(null); maybeSeedFryser(null); }   // med synk: venter på første snapshot
+if(!(syncConf.enabled && syncConf.url && syncConf.code) && !_inv){ maybeSeedFix(null); maybeSeedFryser(null); try{ linkOldMultiDay(); }catch(e){} }   // med synk: venter på første snapshot
 renderAll();
 
 /* Renovasjon: oppfrisk hentedatoer i bakgrunnen (henter kun ved behov) */
