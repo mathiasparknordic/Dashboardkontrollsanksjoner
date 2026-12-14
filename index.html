@@ -2447,7 +2447,9 @@ function tasksForDate(dateStr){ return tasks.filter(t=>t.date===dateStr); }
 /* --- Forfalte (ikke-fullførte) oppgaver: rent avledet, ingen datamutasjon --- */
 function overdueTasks(){
   const today = todayISO();
-  return tasks.filter(t=> !t.done && t.date < today)   // YYYY-MM-DD sorterer alfabetisk = kronologisk
+  // En oppgave fordelt på flere dager er ikke «forfalt» så lenge den også står på i dag eller senere
+  const live = new Set(tasks.filter(t=> t.group && t.date >= today).map(t=>t.group));
+  return tasks.filter(t=> !t.done && t.date < today && !(t.group && live.has(t.group)))   // YYYY-MM-DD sorterer alfabetisk = kronologisk
     .sort((a,b)=> a.date.localeCompare(b.date) || (a.createdAt-b.createdAt));
 }
 function overdueLabel(dateStr){
@@ -3692,9 +3694,14 @@ function openEditSheet(id){
   try{ navigator.vibrate && navigator.vibrate(8); }catch(e){}
 }
 /* Underpunkter lagres med en gang (som en sjekkliste) – uavhengig av Lagre/Avbryt */
+function groupSiblings(t){ return t && t.group ? tasks.filter(o=> o.group===t.group && o.id!==t.id) : []; }
 function setSubs(id, subs){
   const t = tasks.find(x=>x.id===id); if(!t) return;
   updateTask(id, {subs});
+  groupSiblings(t).forEach(o=>{
+    const old = o.subs||[];
+    updateTask(o.id, {subs: subs.map(x=>({id:(old.find(y=>y.text===x.text)||{}).id || uid(), text:x.text, done:!!x.done}))});
+  });
   renderSubs();
   renderAll();
 }
@@ -3731,6 +3738,7 @@ function renderSubs(){
       const allDone = next.length && next.every(x=>x.done);
       if(p && ((!sub.done && allDone && !p.done) || (sub.done && p.done))){
         toggleDone(p.id);
+        groupSiblings(p).forEach(o=>{ if(o.done !== p.done) toggleDone(o.id); });   // samme oppgave på de andre dagene
         document.getElementById('editDoneChip').hidden = !p.done;
         renderAll();
         if(p.done){ try{ navigator.vibrate && navigator.vibrate(15); }catch(e){} showToast('Alt gjort – oppgaven er huket av ✅'); }
@@ -3837,9 +3845,16 @@ function saveEdit(){
   const extra = [...(editDraft.extra||[])].filter(d=> d!==newDate).sort();
   if(!anyChange && !extra.length){ closeEditSheet(); return; }
   if(anyChange) updateTask(editId, {date:newDate, title:newTitle, category:newCat, emoji:newEmoji});
-  // Kopier til de andre valgte dagene (underpunktene følger med, uten avhuking)
-  const subTexts = (t.subs||[]).map(x=>x.text);
-  extra.forEach(d=> addTask(newTitle, newEmoji, newCat, d, subTexts));
+  // Kopier til de andre valgte dagene. Dagene henger sammen: underpunktene og det som er huket av
+  // er felles, siden man gjerne gjør litt hver dag.
+  if(extra.length){
+    const group = t.group || uid();
+    if(!t.group) updateTask(t.id, {group});
+    extra.forEach(d=>{
+      const c = addTask(newTitle, newEmoji, newCat, d, ['x']);
+      updateTask(c.id, {group, subs:(t.subs||[]).map(x=>({id:uid(), text:x.text, done:!!x.done}))});
+    });
+  }
   closeEditSheet();
   renderAll();
   showToast(extra.length ? `Lagt inn på ${extra.length} ${extra.length===1?'dag':'dager'} til` : dateChanged ? `Flyttet til ${relDayLabel(newDate)}` : 'Oppgave oppdatert');
@@ -4732,10 +4747,12 @@ function nodeUrl(path){
 
 function normalizeTask(id, d){
   d = d || {};
-  return {id, title:d.title||'', emoji:d.emoji||'📝', category:d.category||'custom',
+  const t = {id, title:d.title||'', emoji:d.emoji||'📝', category:d.category||'custom',
           date:d.date||todayISO(), done:!!d.done, doneAt:d.doneAt||null,
           subs:normSubs(d.subs),
           createdAt:d.createdAt||Date.now(), updatedAt:d.updatedAt||d.createdAt||Date.now()};
+  if(d.group) t.group = String(d.group);   // samme oppgave fordelt på flere dager
+  return t;
 }
 function normalizePreset(id, d){
   d = d || {};
