@@ -684,6 +684,16 @@ input{font-family:inherit;}
 .date-quick button.q-primary{background:var(--custom);color:var(--custom-ink);}
 .date-quick button.sel{border-color:var(--text);}
 .sheet-actions{display:flex;gap:10px;margin-top:20px;}
+input[type=date].field-input{-webkit-appearance:none;appearance:none;display:block;min-width:0;max-width:100%;box-sizing:border-box;}
+.multi-hint{font-weight:600;text-transform:none;letter-spacing:0;opacity:.75;}
+.multi-days{display:flex;gap:8px;overflow-x:auto;padding:6px 2px 8px;margin:0 -2px;-webkit-overflow-scrolling:touch;scrollbar-width:none;}
+.multi-days::-webkit-scrollbar{display:none;}
+.multi-days button{flex:0 0 auto;min-width:52px;height:56px;padding:0 8px;border-radius:14px;background:var(--card-sunken);color:var(--text);
+  border:2px solid transparent;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;font-weight:800;}
+.multi-days button .md-day{font-size:11px;text-transform:uppercase;opacity:.65;}
+.multi-days button .md-num{font-size:16px;}
+.multi-days button.sel{background:var(--custom);color:var(--custom-ink);border-color:var(--custom-ink);}
+.multi-days button.sel .md-day{opacity:1;}
 .sheet-actions .wide-btn{flex:1;margin-top:0;}
 .sheet-actions .wide-btn:last-child{flex:1.3;}
 
@@ -1184,6 +1194,8 @@ input{font-family:inherit;}
   <label class="field-label">Dato</label>
   <div class="date-quick" id="dateQuick"></div>
   <input type="date" class="field-input" id="editDate" />
+  <label class="field-label">Flere dager <span class="multi-hint" id="multiHint">– velg dager for å legge inn samme oppgave der også</span></label>
+  <div class="multi-days" id="multiDays"></div>
 
   <label class="field-label" for="editTitle">Tittel</label>
   <div class="composer-row">
@@ -3618,10 +3630,34 @@ function renderDateQuick(){
     b.addEventListener('click',()=>{
       editDraft.date = o.val;
       document.getElementById('editDate').value = o.val;
-      renderDateQuick();
+      renderDateQuick(); renderMultiDays();
     });
     wrap.appendChild(b);
   });
+}
+/* Flere dager: de neste tre ukene; valgte dager får hver sin kopi av oppgaven ved Lagre */
+function renderMultiDays(){
+  const wrap = document.getElementById('multiDays'); if(!wrap || !editDraft) return;
+  wrap.innerHTML = '';
+  const base = document.getElementById('editDate').value || editDraft.date;
+  editDraft.extra.delete(base);
+  for(let i=0;i<21;i++){
+    const dt = addDays(new Date(), i), v = iso(dt);
+    if(v===base) continue;
+    const b = document.createElement('button'); b.type='button';
+    b.className = editDraft.extra.has(v) ? 'sel' : '';
+    b.setAttribute('aria-pressed', editDraft.extra.has(v) ? 'true' : 'false');
+    b.setAttribute('aria-label', `${DAYS_FULL[dt.getDay()]} ${dt.getDate()}. ${MONTHS[dt.getMonth()]}`);
+    b.innerHTML = `<span class="md-day">${i===0?'i dag':DAYS_SHORT[dt.getDay()]}</span><span class="md-num">${dt.getDate()}.</span>`;
+    b.addEventListener('click',()=>{
+      if(editDraft.extra.has(v)) editDraft.extra.delete(v); else editDraft.extra.add(v);
+      const x = wrap.scrollLeft; renderMultiDays(); wrap.scrollLeft = x;
+    });
+    wrap.appendChild(b);
+  }
+  const n = editDraft.extra.size;
+  document.getElementById('multiHint').textContent = n ? `– ${n} ${n===1?'dag':'dager'} til valgt` : '– velg dager for å legge inn samme oppgave der også';
+  const sb = document.getElementById('editSaveBtn'); if(sb) sb.textContent = n ? `Lagre (+${n} ${n===1?'dag':'dager'})` : 'Lagre';
 }
 function renderEditCat(){
   buildCatPicker('editCatPicker', editDraft.category, cid=>{ editDraft.category = cid; renderEditCat(); });
@@ -3631,7 +3667,7 @@ function openEditSheet(id){
   if(!t) return;
   editId = id;
   editingSubId = null;
-  editDraft = {date:t.date, title:t.title, category:t.category, emoji:t.emoji||'📝'};
+  editDraft = {date:t.date, title:t.title, category:t.category, emoji:t.emoji||'📝', extra:new Set()};
   lastTrigger = document.activeElement;
   document.getElementById('editDate').value = t.date;
   document.getElementById('editTitle').value = t.title;
@@ -3641,6 +3677,7 @@ function openEditSheet(id){
   document.getElementById('editDoneChip').hidden = !t.done;
   document.getElementById('subInput').value = '';
   renderDateQuick();
+  renderMultiDays();
   renderEditCat();
   renderSubs();
   const bd = document.getElementById('sheetBackdrop'), sh = document.getElementById('editSheet');
@@ -3786,11 +3823,15 @@ function saveEdit(){
   const newEmoji = editDraft.emoji || orig.emoji;
   const dateChanged = newDate !== orig.date;
   const anyChange = dateChanged || newTitle !== orig.title || newCat !== orig.category || newEmoji !== orig.emoji;
-  if(!anyChange){ closeEditSheet(); return; }
-  updateTask(editId, {date:newDate, title:newTitle, category:newCat, emoji:newEmoji});
+  const extra = [...(editDraft.extra||[])].filter(d=> d!==newDate).sort();
+  if(!anyChange && !extra.length){ closeEditSheet(); return; }
+  if(anyChange) updateTask(editId, {date:newDate, title:newTitle, category:newCat, emoji:newEmoji});
+  // Kopier til de andre valgte dagene (underpunktene følger med, uten avhuking)
+  const subTexts = (t.subs||[]).map(x=>x.text);
+  extra.forEach(d=> addTask(newTitle, newEmoji, newCat, d, subTexts));
   closeEditSheet();
   renderAll();
-  showToast(dateChanged ? `Flyttet til ${relDayLabel(newDate)}` : 'Oppgave oppdatert');
+  showToast(extra.length ? `Lagt inn på ${extra.length} ${extra.length===1?'dag':'dager'} til` : dateChanged ? `Flyttet til ${relDayLabel(newDate)}` : 'Oppgave oppdatert');
 }
 function deleteFromSheet(){
   if(!editId) return;
@@ -3868,7 +3909,7 @@ document.getElementById('sheetBackdrop').addEventListener('click',()=>{
 document.getElementById('editDate').addEventListener('change',(e)=>{
   if(!editDraft) return;
   editDraft.date = e.target.value || editDraft.date;
-  renderDateQuick();
+  renderDateQuick(); renderMultiDays();
 });
 document.addEventListener('keydown',(e)=>{ if(e.key!=='Escape') return; if(fxDraft) closeFixSheet(); else if(editId) closeEditSheet(); });
 // Dra ned for å lukke (fra håndtaket/toppen)
